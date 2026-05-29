@@ -498,7 +498,38 @@ function resolveImageUrl(
   if (!url) {
     throw new Error(`No ${size} image for "${diagnosticName}"`);
   }
-  return url;
+  return rewriteToLocalMirror(url);
+}
+
+// If VITE_IMAGE_BASE is set at build time, rewrite *every* cards.scryfall.io
+// URL to point at the local mirror at <BASE>/<scryfall-id>/<size>.<ext>. Lets
+// self-hosters avoid runtime fetches to Scryfall entirely (offline-resilience
+// + privacy + control).
+//
+// URL format we recognise (Scryfall's image CDN):
+//   https://cards.scryfall.io/<size>/<face>/<x>/<y>/<id>.<ext>[?<v>]
+//
+// The mirror is expected to hold ALL six Scryfall sizes (small / normal /
+// large / png / art_crop / border_crop). Five are JPEG; png is the only PNG.
+// If a mirror is incomplete and serves 404s for some size, the browser-side
+// fallback is for the consumer to display a card-back placeholder — this code
+// does NOT fall back to Scryfall, by design (the whole point of setting
+// VITE_IMAGE_BASE is to never reach Scryfall at runtime).
+const LOCAL_IMAGE_BASE = (import.meta.env.VITE_IMAGE_BASE ?? "")
+  .trim()
+  .replace(/\/+$/, "");
+// Scryfall URL: https://cards.scryfall.io/<size>/<face>/<x>/<y>/<id>.<ext>[?v]
+// Both faces of a DFC share the same id, so we MUST encode <face> in the
+// mirror path or one face will overwrite the other on disk.
+const SCRYFALL_REWRITE_RE =
+  /^https?:\/\/cards\.scryfall\.io\/(\w+)\/(\w+)\/[^/]+\/[^/]+\/([0-9a-f-]+)\.(\w+)(?:\?.*)?$/i;
+
+function rewriteToLocalMirror(url: string): string {
+  if (!LOCAL_IMAGE_BASE) return url;
+  const match = url.match(SCRYFALL_REWRITE_RE);
+  if (!match) return url;
+  const [, size, face, id, ext] = match;
+  return `${LOCAL_IMAGE_BASE}/${id}/${face}/${size}.${ext}`;
 }
 
 const MANA_COLOR_TO_SCRYFALL: Record<string, string> = {
