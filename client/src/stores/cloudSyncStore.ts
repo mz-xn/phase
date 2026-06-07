@@ -68,6 +68,7 @@ interface CloudSyncState {
   /** Installs the storage watcher + session restore; returns an uninstaller. */
   init: () => () => void;
   signIn: (provider: SyncAuthProvider) => Promise<void>;
+  signInWithPassword: (email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
   syncNow: () => Promise<void>;
   resolveConflict: (choice: ConflictChoice) => Promise<void>;
@@ -242,6 +243,19 @@ export const useCloudSyncStore = create<CloudSyncState>()(
         set({ error: null });
         // Redirects away; the session is adopted by init() on return.
         await provider.signIn(authProvider);
+      },
+
+      signInWithPassword: async (email, password) => {
+        const provider = getCloudSyncProvider();
+        if (!provider) return;
+        set({ error: null });
+        // Password auth has no redirect, so the boot-time init() that adopts an
+        // OAuth session never re-runs. Throw on bad credentials (caught by the
+        // form); on success supabase-js has persisted the session, so reload to
+        // adopt it on the same path as a normal boot — restoreSession() sets
+        // identity, runs the first sync, and arms the realtime channel.
+        await provider.signInWithPassword(email, password);
+        window.location.reload();
       },
 
       signOut: async () => {

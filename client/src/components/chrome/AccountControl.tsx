@@ -3,7 +3,6 @@ import { motion } from "framer-motion";
 import { useTranslation } from "react-i18next";
 
 import { menuButtonClass } from "../menu/buttonStyles";
-import { DiscordIcon, GoogleIcon } from "../ui/ProviderIcons";
 import { useCloudSyncStore } from "../../stores/cloudSyncStore";
 import { isSupabaseConfigured } from "../../services/cloudSync/supabaseClient";
 
@@ -96,6 +95,9 @@ function Spinner({ className }: { className?: string }) {
 const POPOVER_BTN =
   "w-full rounded-[12px] border border-white/10 bg-white/5 px-3 py-2 text-sm font-medium text-slate-100 transition hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50";
 
+const INPUT_CLASS =
+  "w-full rounded-[12px] border border-white/10 bg-white/5 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 outline-none transition focus:border-white/25";
+
 /**
  * App-wide account affordance in the ScreenChrome cluster: a sign-in entry point
  * (signed out) or an avatar with live sync status (signed in), opening a popover
@@ -114,11 +116,15 @@ export function AccountControl() {
   const conflict = useCloudSyncStore((s) => s.conflict);
   const conflictDiff = useCloudSyncStore((s) => s.conflictDiff);
   const dirty = useCloudSyncStore((s) => s.dirty);
-  const signIn = useCloudSyncStore((s) => s.signIn);
+  const signInWithPassword = useCloudSyncStore((s) => s.signInWithPassword);
   const signOut = useCloudSyncStore((s) => s.signOut);
   const syncNow = useCloudSyncStore((s) => s.syncNow);
   const resolveConflict = useCloudSyncStore((s) => s.resolveConflict);
   const [open, setOpen] = useState(false);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -245,30 +251,49 @@ export function AccountControl() {
             // Same async window the icon swap is guarding against.
             <p className="mt-3 text-xs text-slate-500">{t("sync.statusSyncing")}</p>
           ) : !identity ? (
-            <div className="mt-3 flex flex-col gap-2">
-              <button
-                className={POPOVER_BTN}
-                onClick={() => void signIn("discord")}
-              >
+            <form
+              className="mt-3 flex flex-col gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (submitting) return;
+                setFormError(null);
+                setSubmitting(true);
+                // On success the page reloads (init() adopts the session), so
+                // there is no success branch to handle here — only failure.
+                void signInWithPassword(email.trim(), password).catch((err) => {
+                  setFormError(
+                    err instanceof Error ? err.message : String(err),
+                  );
+                  setSubmitting(false);
+                });
+              }}
+            >
+              <input
+                type="email"
+                autoComplete="username"
+                required
+                placeholder={t("sync.emailPlaceholder")}
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className={INPUT_CLASS}
+              />
+              <input
+                type="password"
+                autoComplete="current-password"
+                required
+                placeholder={t("sync.passwordPlaceholder")}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className={INPUT_CLASS}
+              />
+              {formError && <p className="text-xs text-rose-400">{formError}</p>}
+              <button className={POPOVER_BTN} type="submit" disabled={submitting}>
                 <span className="flex items-center justify-center gap-2">
-                  <DiscordIcon className="h-4 w-4" />
-                  {t("sync.signInWith", {
-                    provider: t("sync.providerDiscord"),
-                  })}
+                  {submitting && <Spinner />}
+                  {t("sync.signIn")}
                 </span>
               </button>
-              <button
-                className={POPOVER_BTN}
-                onClick={() => void signIn("google")}
-              >
-                <span className="flex items-center justify-center gap-2">
-                  <GoogleIcon className="h-4 w-4" />
-                  {t("sync.signInWith", {
-                    provider: t("sync.providerGoogle"),
-                  })}
-                </span>
-              </button>
-            </div>
+            </form>
           ) : (
             <div className="mt-3 flex flex-col gap-3">
               <div className="flex items-center gap-2">

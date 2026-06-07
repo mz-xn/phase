@@ -50,6 +50,12 @@ export interface CloudSyncProvider {
   restoreSession(): Promise<SyncIdentity | null>;
   /** Interactive OAuth sign-in; the SDK handles the redirect/popup dance. */
   signIn(provider: SyncAuthProvider): Promise<void>;
+  /**
+   * Non-OAuth sign-in against the provider's own email/password user store.
+   * For private/self-host deployments that enable no social OAuth provider.
+   * Resolves on success; throws on invalid credentials.
+   */
+  signInWithPassword(email: string, password: string): Promise<void>;
   signOut(): Promise<void>;
   identity(): SyncIdentity | null;
   /** Read the remote envelope, or null if the account has never synced. */

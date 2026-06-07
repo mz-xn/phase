@@ -61,6 +61,14 @@ export class SupabaseSyncProvider implements CloudSyncProvider {
     if (error) throw error;
   }
 
+  async signInWithPassword(email: string, password: string): Promise<void> {
+    const { error } = await getSupabaseClient().auth.signInWithPassword({
+      email,
+      password,
+    });
+    if (error) throw error;
+  }
+
   async signOut(): Promise<void> {
     const client = getSupabaseClient();
     await client.auth.signOut();
