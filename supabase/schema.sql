@@ -106,3 +106,43 @@ begin
     alter publication supabase_realtime add table public.user_backups;
   end if;
 end $$;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Family deck sharing (phase.rs fork addition — NOT upstream; see PHASE-FORK.md
+-- in the mtg superproject).
+--
+-- A shared pool of decks any signed-in account can browse and copy into its own
+-- library, alongside the private per-user user_backups above. Scoped to "any
+-- authenticated user" rather than a household group because this deployment
+-- disables signups and only the family's accounts exist — every authenticated
+-- user IS the family. `payload` is a serialized parsed deck (the same shape the
+-- client stores under its `phase-deck:<name>` localStorage key). Snapshot
+-- semantics: sharing copies a deck out, copying pulls it in; neither stays
+-- linked. Re-running this block is idempotent (`create table if not exists`).
+create table if not exists public.shared_decks (
+  id          uuid        primary key default gen_random_uuid(),
+  owner_id    uuid        not null default auth.uid() references auth.users (id) on delete cascade,
+  owner_label text        not null,
+  name        text        not null,
+  payload     jsonb       not null,
+  updated_at  timestamptz not null default now(),
+  unique (owner_id, name)
+);
+
+alter table public.shared_decks enable row level security;
+
+-- Read: every signed-in family member sees the whole pool.
+drop policy if exists shared_decks_read on public.shared_decks;
+create policy shared_decks_read on public.shared_decks
+  for select
+  using (auth.uid() is not null);
+
+-- Write: a member may insert/update/delete only rows they own. The with-check
+-- pins owner_id to the caller so a client can't write a row as someone else.
+drop policy if exists shared_decks_write on public.shared_decks;
+create policy shared_decks_write on public.shared_decks
+  for all
+  using (auth.uid() = owner_id)
+  with check (auth.uid() = owner_id);
+
+grant select, insert, update, delete on public.shared_decks to authenticated;

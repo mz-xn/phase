@@ -157,7 +157,16 @@
     "errorNetworkFailure": "Couldn't reach the deck import service. Check your connection and try again.",
     "errorGeneric": "Failed to import deck.",
     "fileSupports": "Supports .dck, .dec, .txt, and MTGA format",
-    "chooseFile": "Choose File"
+    "chooseFile": "Choose File",
+    "tabFamily": "Family",
+    "shareSelectPlaceholder": "Choose a deck to share…",
+    "share": "Share",
+    "sharing": "Sharing…",
+    "familyLoading": "Loading shared decks…",
+    "familyEmpty": "No decks shared yet. Share one above to start the family pool.",
+    "sharedBy": "Shared by {{name}}",
+    "copyToMyDecks": "Copy",
+    "unshare": "Remove from family"
   },
   "precon": {
     "savePrompt": "Save preconstructed deck as:",
@@ -189,6 +198,7 @@
     "deleteTitle": "Delete deck",
     "copy": "Copy to My Decks",
     "copyTitle": "Copy to My Decks (removes feed tracking)",
+    "shareTitle": "Share to family",
     "cardCount_one": "{{count}} card",
     "cardCount_other": "{{count}} cards",
     "preconBadge": "precon",

@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import type { GameFormat, MatchType } from "../../adapter/types";
 import type { FeedDeck } from "../../types/feed";
-import { ACTIVE_DECK_KEY, listSavedDeckNames, getDeckMeta, deleteDeck } from "../../constants/storage";
+import { ACTIVE_DECK_KEY, STORAGE_KEY_PREFIX, listSavedDeckNames, getDeckMeta, deleteDeck } from "../../constants/storage";
 import { PROFILE_REPLACED_EVENT } from "../../stores/cloudSyncStore";
 import { FORMAT_REGISTRY } from "../../data/formatRegistry";
 import {
@@ -29,6 +29,9 @@ import {
   type DeckCatalogCandidate,
 } from "../../services/deckCatalog";
 import { ImportDeckModal } from "./ImportDeckModal";
+import { useCloudSyncStore } from "../../stores/cloudSyncStore";
+import { isSupabaseConfigured } from "../../services/cloudSync/supabaseClient";
+import { shareDeck } from "../../services/cloudSync/sharedDecks";
 import { PreconDeckModal } from "./PreconDeckModal";
 import { savePreconDeck } from "../../services/preconDecks";
 import type { DeckEntry as PreconDeckEntry } from "../../hooks/useDecks";
@@ -183,12 +186,21 @@ const DeckTile = memo(function DeckTile({ deckName, isActive, compatibility, onC
   const { t } = useTranslation("menu");
   const [coverageHovered, setCoverageHovered] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [shareState, setShareState] = useState<"idle" | "sharing" | "shared" | "error">("idle");
+  const syncIdentity = useCloudSyncStore((s) => s.identity);
 
   useEffect(() => {
     if (!confirmingDelete) return;
     const timer = setTimeout(() => setConfirmingDelete(false), 3000);
     return () => clearTimeout(timer);
   }, [confirmingDelete]);
+
+  // Revert the share affordance to its resting state after a brief confirmation.
+  useEffect(() => {
+    if (shareState !== "shared" && shareState !== "error") return;
+    const timer = setTimeout(() => setShareState("idle"), 2500);
+    return () => clearTimeout(timer);
+  }, [shareState]);
   const colors = compatibility?.color_identity?.length
     ? compatibility.color_identity
     : feedDeckOverride?.colors?.length
@@ -300,6 +312,46 @@ const DeckTile = memo(function DeckTile({ deckName, isActive, compatibility, onC
         )}
         <div className="flex items-center gap-2">
           <p className="min-w-0 flex-1 truncate font-display text-[0.95rem] font-semibold tracking-[-0.01em] text-white">{displayName}</p>
+          {/* Share to the family pool — only for the user's own saved decks
+              (not feed/precon tiles) and only when signed in to cloud sync. */}
+          {isSupabaseConfigured() && syncIdentity && !feedDeckOverride && !preconDeckOverride && !isPrecon && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                if (shareState === "sharing") return;
+                const payload = localStorage.getItem(STORAGE_KEY_PREFIX + deckName);
+                if (!payload) return;
+                setShareState("sharing");
+                void shareDeck({
+                  ownerId: syncIdentity.userId,
+                  ownerLabel: syncIdentity.label,
+                  name: deckName,
+                  payload,
+                })
+                  .then(() => setShareState("shared"))
+                  .catch(() => setShareState("error"));
+              }}
+              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-colors ${
+                shareState === "shared"
+                  ? "bg-emerald-600 text-white"
+                  : shareState === "error"
+                    ? "bg-red-600 text-white"
+                    : "bg-black/35 text-gray-400 hover:bg-emerald-600 hover:text-white"
+              }`}
+              title={t("deckTile.shareTitle")}
+              aria-label={t("deckTile.shareTitle")}
+            >
+              {shareState === "shared" ? (
+                <svg viewBox="0 0 16 16" fill="currentColor" className="h-3.5 w-3.5">
+                  <path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-6.5 6.5a.75.75 0 0 1-1.06 0l-3-3a.75.75 0 1 1 1.06-1.06L6.75 10.19l5.97-5.97a.75.75 0 0 1 1.06 0Z" />
+                </svg>
+              ) : (
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor" className="h-3.5 w-3.5">
+                  <path d="M8 1a.75.75 0 0 1 .53.22l3 3a.75.75 0 0 1-1.06 1.06L8.75 3.81V10a.75.75 0 0 1-1.5 0V3.81L5.53 5.28a.75.75 0 1 1-1.06-1.06l3-3A.75.75 0 0 1 8 1ZM3.5 9.75a.75.75 0 0 0-1.5 0V12.5A1.5 1.5 0 0 0 3.5 14h9a1.5 1.5 0 0 0 1.5-1.5V9.75a.75.75 0 0 0-1.5 0V12.5a.5.5 0 0 1-.5.5h-9a.5.5 0 0 1-.5-.5V9.75Z" />
+                </svg>
+              )}
+            </button>
+          )}
           {onEdit && (
             <button
               onClick={(e) => { e.stopPropagation(); onEdit(); }}

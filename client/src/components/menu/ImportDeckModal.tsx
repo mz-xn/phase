@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { useTranslation } from "react-i18next";
@@ -7,13 +7,21 @@ import { menuButtonClass } from "./buttonStyles";
 import { STORAGE_KEY_PREFIX, listSavedDeckNames, stampDeckMeta } from "../../constants/storage";
 import { deriveImportedDeckName, detectAndParseDeck, resolveCommander } from "../../services/deckParser";
 import { fetchDeckFromUrl } from "../../services/deckUrlImport";
+import { useCloudSyncStore } from "../../stores/cloudSyncStore";
+import { isSupabaseConfigured } from "../../services/cloudSync/supabaseClient";
+import {
+  listSharedDecks,
+  shareDeck,
+  unshareDeck,
+  type SharedDeck,
+} from "../../services/cloudSync/sharedDecks";
 
 // Frontend-authored error messages from deckUrlImport.ts arrive as translation
 // keys prefixed `importDeck.`. Worker-authored messages flow through as-is
 // (server pass-through, per client/src/i18n/README.md).
 const I18N_KEY_PREFIX = "importDeck.";
 
-type ImportTab = "paste" | "url" | "file";
+type ImportTab = "paste" | "url" | "file" | "family";
 
 interface ImportDeckModalProps {
   open: boolean;
@@ -59,6 +67,80 @@ export function ImportDeckModal({ open, onClose, onImported }: ImportDeckModalPr
   const [urlLoading, setUrlLoading] = useState(false);
   const [deckName, setDeckName] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Family deck sharing (fork addition). Only available when cloud sync is
+  // configured and the user is signed in — otherwise there's no account context.
+  const identity = useCloudSyncStore((s) => s.identity);
+  const familyEnabled = isSupabaseConfigured() && identity !== null;
+  const [familyDecks, setFamilyDecks] = useState<SharedDeck[]>([]);
+  const [familyLoading, setFamilyLoading] = useState(false);
+  const [familyError, setFamilyError] = useState<string | null>(null);
+  const [shareSelection, setShareSelection] = useState("");
+  const [sharing, setSharing] = useState(false);
+  // Bumped after a share/unshare to re-trigger the load effect.
+  const [familyNonce, setFamilyNonce] = useState(0);
+
+  useEffect(() => {
+    if (!(open && tab === "family" && familyEnabled)) return;
+    let cancelled = false;
+    setFamilyError(null);
+    setFamilyLoading(true);
+    listSharedDecks()
+      .then((decks) => {
+        if (!cancelled) setFamilyDecks(decks);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setFamilyError(err instanceof Error ? err.message : String(err));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setFamilyLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, tab, familyEnabled, familyNonce]);
+
+  const handleShareSelected = async () => {
+    if (!identity || !shareSelection || sharing) return;
+    const payload = localStorage.getItem(STORAGE_KEY_PREFIX + shareSelection);
+    if (!payload) return;
+    setFamilyError(null);
+    setSharing(true);
+    try {
+      await shareDeck({
+        ownerId: identity.userId,
+        ownerLabel: identity.label,
+        name: shareSelection,
+        payload,
+      });
+      setShareSelection("");
+      setFamilyNonce((n) => n + 1);
+    } catch (err) {
+      setFamilyError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSharing(false);
+    }
+  };
+
+  const handleCopyShared = (deck: SharedDeck) => {
+    const name = uniqueDeckName(deck.name, listSavedDeckNames());
+    localStorage.setItem(STORAGE_KEY_PREFIX + name, deck.payload);
+    stampDeckMeta(name);
+    onImported(name, listSavedDeckNames());
+    resetAndClose();
+  };
+
+  const handleUnshare = async (id: string) => {
+    setFamilyError(null);
+    try {
+      await unshareDeck(id);
+      setFamilyNonce((n) => n + 1);
+    } catch (err) {
+      setFamilyError(err instanceof Error ? err.message : String(err));
+    }
+  };
 
   const handlePasteImport = async () => {
     if (!pasteText.trim()) return;
@@ -161,6 +243,11 @@ export function ImportDeckModal({ open, onClose, onImported }: ImportDeckModalPr
               <button className={TAB_CLASS(tab === "file")} onClick={() => setTab("file")}>
                 {t("importDeck.tabFile")}
               </button>
+              {familyEnabled && (
+                <button className={TAB_CLASS(tab === "family")} onClick={() => setTab("family")}>
+                  {t("importDeck.tabFamily")}
+                </button>
+              )}
             </div>
 
             {tab === "paste" && (
@@ -257,6 +344,78 @@ export function ImportDeckModal({ open, onClose, onImported }: ImportDeckModalPr
                   onChange={handleFileChange}
                   className="hidden"
                 />
+              </div>
+            )}
+
+            {tab === "family" && (
+              <div className="flex flex-col gap-3">
+                <div className="flex gap-2">
+                  <select
+                    value={shareSelection}
+                    onChange={(e) => setShareSelection(e.target.value)}
+                    className="min-w-0 flex-1 rounded-xl border border-white/25 bg-white/8 px-3 py-2 text-sm text-white outline-none backdrop-blur-sm focus:border-amber-300/70"
+                  >
+                    <option value="">{t("importDeck.shareSelectPlaceholder")}</option>
+                    {listSavedDeckNames().map((n) => (
+                      <option key={n} value={n}>
+                        {n}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    onClick={handleShareSelected}
+                    disabled={!shareSelection || sharing}
+                    className={menuButtonClass({
+                      tone: "amber",
+                      size: "sm",
+                      disabled: !shareSelection || sharing,
+                    })}
+                  >
+                    {sharing ? t("importDeck.sharing") : t("importDeck.share")}
+                  </button>
+                </div>
+
+                {familyError && <p className="text-xs text-red-400">{familyError}</p>}
+
+                {familyLoading ? (
+                  <p className="text-sm text-white/50">{t("importDeck.familyLoading")}</p>
+                ) : familyDecks.length === 0 ? (
+                  <p className="text-sm text-white/50">{t("importDeck.familyEmpty")}</p>
+                ) : (
+                  <ul className="flex max-h-64 flex-col gap-1.5 overflow-y-auto">
+                    {familyDecks.map((deck) => (
+                      <li
+                        key={deck.id}
+                        className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm text-white">{deck.name}</p>
+                          <p className="truncate text-xs text-white/40">
+                            {t("importDeck.sharedBy", { name: deck.ownerLabel })}
+                          </p>
+                        </div>
+                        <button
+                          onClick={() => handleCopyShared(deck)}
+                          className={menuButtonClass({ tone: "amber", size: "xs" })}
+                        >
+                          {t("importDeck.copyToMyDecks")}
+                        </button>
+                        {identity?.userId === deck.ownerId && (
+                          <button
+                            onClick={() => void handleUnshare(deck.id)}
+                            title={t("importDeck.unshare")}
+                            aria-label={t("importDeck.unshare")}
+                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-black/40 text-gray-400 transition-colors hover:bg-red-600 hover:text-white"
+                          >
+                            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor" className="h-3.5 w-3.5">
+                              <path fillRule="evenodd" d="M5 3.25V4H2.75a.75.75 0 0 0 0 1.5h.3l.815 8.15A1.5 1.5 0 0 0 5.357 15h5.285a1.5 1.5 0 0 0 1.493-1.35l.815-8.15h.3a.75.75 0 0 0 0-1.5H11v-.75A2.25 2.25 0 0 0 8.75 1h-1.5A2.25 2.25 0 0 0 5 3.25Zm2.25-.75a.75.75 0 0 0-.75.75V4h3v-.75a.75.75 0 0 0-.75-.75h-1.5Z" clipRule="evenodd" />
+                            </svg>
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             )}
 
