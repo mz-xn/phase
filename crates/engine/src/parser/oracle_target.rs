@@ -2811,6 +2811,36 @@ fn parse_controller_suffix(text: &str, ctx: &ParseContext) -> Option<(Controller
             .unwrap_or(ControllerRef::You);
         return Some((ctrl, leading_ws + trimmed.len() - rest.len()));
     }
+    // CR 601.2a + CR 608.3a + CR 110.2 (and CR 116.2a for lands): a permanent
+    // "played by" a player is cast or put onto the battlefield by that player
+    // and enters under their control, so the deprecated passive predicate
+    // "played by your opponents" (active sibling "your opponents play") is the
+    // opponent-controller scope at entry -- functionally identical to the modern
+    // "your opponents control" templating this combinator already handles
+    // (Uphill Battle, MMQ). Paired with the "you" forms so the arm covers the
+    // full controller axis, mirroring how the shared combinator pairs
+    // controller predicates. Placed after the present-tense delegate so it never
+    // shadows the modern forms, and opponent-first so "played by your opponents"
+    // can't be truncated by the "played by you" prefix.
+    if let Ok((rest, ctrl)) = alt((
+        value(
+            ControllerRef::Opponent,
+            tag::<_, _, OracleError<'_>>("played by your opponents"),
+        ),
+        value(
+            ControllerRef::Opponent,
+            tag::<_, _, OracleError<'_>>("your opponents play"),
+        ),
+        value(
+            ControllerRef::You,
+            tag::<_, _, OracleError<'_>>("played by you"),
+        ),
+        value(ControllerRef::You, tag::<_, _, OracleError<'_>>("you play")),
+    ))
+    .parse(trimmed)
+    {
+        return Some((ctrl, leading_ws + trimmed.len() - rest.len()));
+    }
     None
 }
 
@@ -8026,6 +8056,19 @@ mod tests {
     #[test]
     fn creatures_your_opponents_control() {
         let (f, rest) = parse_type_phrase("creatures your opponents control");
+        assert_eq!(
+            f,
+            TargetFilter::Typed(TypedFilter::creature().controller(ControllerRef::Opponent))
+        );
+        assert_eq!(rest.trim(), "");
+    }
+
+    #[test]
+    fn creatures_played_by_your_opponents() {
+        // CR 601.2a + CR 608.3a + CR 110.2: deprecated passive controller
+        // predicate "played by your opponents" maps to the same opponent scope as
+        // the modern "your opponents control" form above (Uphill Battle, MMQ).
+        let (f, rest) = parse_type_phrase("creatures played by your opponents");
         assert_eq!(
             f,
             TargetFilter::Typed(TypedFilter::creature().controller(ControllerRef::Opponent))

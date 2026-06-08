@@ -8520,6 +8520,34 @@ mod tests {
     }
 
     #[test]
+    fn uphill_battle_played_by_your_opponents_enters_tapped() {
+        // CR 601.2a + CR 608.3a + CR 110.2: the deprecated "played by your
+        // opponents" wording (Uphill Battle, MMQ) is the opponent-controller
+        // scope at entry -- identical AST to the modern "your opponents control"
+        // templating in `authority_of_the_consuls_enters_tapped` above.
+        let def = parse_replacement_line(
+            "Creatures played by your opponents enter tapped.",
+            "Uphill Battle",
+        )
+        .unwrap();
+        assert_eq!(def.event, ReplacementEvent::ChangeZone);
+        assert_eq!(def.destination_zone, Some(Zone::Battlefield));
+        assert!(matches!(
+            *def.execute.as_ref().unwrap().effect,
+            Effect::Tap {
+                target: TargetFilter::SelfRef
+            }
+        ));
+        match &def.valid_card {
+            Some(TargetFilter::Typed(tf)) => {
+                assert!(tf.type_filters.contains(&TypeFilter::Creature));
+                assert_eq!(tf.controller, Some(ControllerRef::Opponent));
+            }
+            other => panic!("Expected Typed filter, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn blind_obedience_compound_or_filter() {
         let def = parse_replacement_line(
             "Artifacts and creatures your opponents control enter tapped.",
